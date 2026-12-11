@@ -50,7 +50,13 @@ def augment(x: np.ndarray, y: np.ndarray, rng: np.random.Generator) -> tuple[np.
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="iago train")
-    ap.add_argument("--data", default="data/edax/*.jsonl.gz")
+    ap.add_argument("--data", default="data/edax/final/train.jsonl.gz")
+    ap.add_argument(
+        "--val-data",
+        default="data/edax/final/heldout.jsonl.gz",
+        help="validation positions, from held-out games (iago data-dedup); if nothing matches, "
+        "--val-frac of --data is split off by position instead, which overstates agreement",
+    )
     ap.add_argument("--out", default="checkpoints/net.pt")
     ap.add_argument("--channels", type=int, default=64)
     ap.add_argument("--blocks", type=int, default=6)
@@ -66,9 +72,17 @@ def main(argv: list[str] | None = None) -> None:
     rng = np.random.default_rng(a.seed)
     dev = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
     x, y, v, hv = load_shards(a.data)
-    perm = rng.permutation(len(x))
-    n_val = max(1, int(len(x) * a.val_frac))
-    val, tr = perm[:n_val], perm[n_val:]
+    if glob.glob(a.val_data):
+        n_tr = len(x)
+        xv, yv, vv, hvv = load_shards(a.val_data)
+        x, y, v, hv = (np.concatenate(z) for z in ((x, xv), (y, yv), (v, vv), (hv, hvv)))
+        tr, val = np.arange(n_tr), np.arange(n_tr, len(x))
+        print(f"validation: {len(val)} positions from held-out games ({a.val_data})")
+    else:
+        perm = rng.permutation(len(x))
+        n_val = max(1, int(len(x) * a.val_frac))
+        val, tr = perm[:n_val], perm[n_val:]
+        print(f"validation: no file matches {a.val_data}; split {n_val} positions off by position instead")
     model = OthelloNet(NetConfig(a.channels, a.blocks)).to(dev)
     print(f"{len(tr)} train / {len(val)} val positions, {n_params(model):,} params, device {dev}")
     opt = torch.optim.AdamW(model.parameters(), lr=a.lr, weight_decay=1e-4)

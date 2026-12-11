@@ -1,12 +1,17 @@
-"""Reading and checking datagen shards: ``iago data-check``.
+"""Reading, checking and deduplicating datagen shards: ``iago data-check``, ``iago data-dedup``.
 
     iago data-check 'data/edax/*.jsonl.gz' [--json stats.json]
+    iago data-dedup 'data/edax/*.jsonl.gz' --out data/edax/final
 
 Every line must parse, hold a position that isn't over and where the side to move has a
 square to play, a legal labelled move, and a score within ±64 (or none). Exact lines must
 have an integer score. Prints counts by phase, the share of exact labels, the duplicate rate
 under the 8 board symmetries and the move-label distribution, and exits 1 if any line is
-invalid, so a whole run can be checked with one command.
+invalid, so a whole run can be checked with one command. A game id found in both a
+held-out file (``heldout-*``) and a training file is invalid too.
+
+``data-dedup`` merges the shards into ``train.jsonl.gz`` and ``heldout.jsonl.gz``, one line
+per symmetry-canonical position: see :func:`dedup`.
 """
 
 from __future__ import annotations
@@ -15,6 +20,7 @@ import argparse
 import glob
 import gzip
 import json
+import os
 import sys
 from collections import Counter
 from collections.abc import Iterator
@@ -148,6 +154,8 @@ class Stats:
     move_classes: Counter = field(default_factory=Counter)
     moves: Counter = field(default_factory=Counter)
     unique: int = 0
+    heldout: int = 0
+    games: dict[str, str] = field(default_factory=dict)  # game id -> split
 
     @property
     def valid(self) -> int:
@@ -168,9 +176,16 @@ class Stats:
             "levels": {str(k): n for k, n in sorted(self.levels.items(), key=lambda kv: str(kv[0]))},
             "unique_after_symmetry": self.unique,
             "duplicate_rate": self.duplicate_rate,
+            "heldout_lines": self.heldout,
+            "games": len(self.games),
+            "heldout_games": sum(v == "heldout" for v in self.games.values()),
             "move_classes": dict(self.move_classes),
             "top_moves": dict(self.moves.most_common(10)),
         }
+
+
+def split_of(path: str) -> str:
+    return "heldout" if os.path.basename(path).startswith("heldout") else "train"
 
 
 def check(pattern: str, max_errors: int = 20) -> Stats:
@@ -188,6 +203,15 @@ def check(pattern: str, max_errors: int = 20) -> Stats:
             if len(st.errors) < max_errors:
                 st.errors.append(f"{path}:{i}: {e}")
             continue
+        split = split_of(path)
+        game = r.get("game")
+        if game is not None:
+            if st.games.setdefault(game, split) != split:
+                st.invalid += 1
+                if len(st.errors) < max_errors:
+                    st.errors.append(f"{path}:{i}: game {game} is in both the training and held-out files")
+                continue
+        st.heldout += split == "heldout"
         st.phases[phase(p.empties())] += 1
         st.exact += bool(r.get("exact"))
         st.with_score += r.get("score") is not None
@@ -213,6 +237,11 @@ def report(st: Stats, pattern: str) -> str:
         "phase (empties): "
         + ", ".join(f"{k} {st.phases[k]} ({st.phases[k] / v:.1%})" for k in ("40+", "20-39", "<20"))
     )
+    if st.games:
+        held_games = sum(v == "heldout" for v in st.games.values())
+        out.append(
+            f"games: {len(st.games)}, {held_games} held out; held-out lines {st.heldout} ({st.heldout / v:.1%})"
+        )
     out.append(f"exact labels: {st.exact} ({st.exact / v:.1%}); with a score: {st.with_score / v:.1%}")
     out.append("labels by level: " + ", ".join(f"{k} {n}" for k, n in st.levels.most_common()))
     out.append(f"after the 8 symmetries: {st.unique} unique, duplicate rate {st.duplicate_rate:.1%}")
@@ -225,6 +254,104 @@ def report(st: Stats, pattern: str) -> str:
     )
     out.append("top moves: " + ", ".join(f"{m} {n / v:.1%}" for m, n in st.moves.most_common(10)))
     return "\n".join(out)
+
+
+def label_depth(r: dict) -> int:
+    """How deep a label looked: an exact solve beats any level."""
+    return 100 if r.get("exact") else int(r.get("level") or 0)
+
+
+def _keep_best(idx: np.ndarray, keys: np.ndarray, depth: np.ndarray) -> np.ndarray:
+    """Of the lines ``idx``, one per key: the deepest label, and the first line among equals."""
+    if len(idx) == 0:
+        return idx
+    order = np.lexsort((idx, -depth[idx], keys["opp"][idx], keys["me"][idx]))
+    s = idx[order]
+    k = keys[s]
+    first = np.ones(len(s), dtype=bool)
+    first[1:] = (k["me"][1:] != k["me"][:-1]) | (k["opp"][1:] != k["opp"][:-1])
+    return s[first]
+
+
+def dedup(pattern: str, out_dir: str) -> dict:
+    """Writes ``train.jsonl.gz`` and ``heldout.jsonl.gz`` in ``out_dir`` with one line per
+    symmetry-canonical position, and returns counts.
+
+    Within each split the deepest label wins (an exact solve, then the higher level), and the
+    first line in path order among equals. A position that is in the held-out split is dropped
+    from training, so validation never scores a position the net trained on. Lines are kept
+    as written (not rotated), in their original order. Two passes over the files, so memory
+    holds the keys, not the lines."""
+    me, opp, depth, held = [], [], [], []
+    for path, _, text in iter_lines(pattern):
+        if not text.strip():
+            continue
+        r = json.loads(text)
+        p = Position.from_str(r["pos"])
+        me.append(p.me)
+        opp.append(p.opp)
+        depth.append(label_depth(r))
+        held.append(split_of(path) == "heldout")
+    if not me:
+        raise SystemExit(f"no lines in files matching {pattern}")
+    keys = canonical_keys(np.array(me, dtype=np.uint64), np.array(opp, dtype=np.uint64))
+    depth_a, held_a = np.array(depth), np.array(held)
+    idx = np.arange(len(keys))
+    keep_held = _keep_best(idx[held_a], keys, depth_a)
+    held_keys = set(zip(keys["me"][keep_held].tolist(), keys["opp"][keep_held].tolist(), strict=True))
+    train_idx = idx[~held_a]
+    in_held = np.array(
+        [
+            (m, o) in held_keys
+            for m, o in zip(keys["me"][train_idx].tolist(), keys["opp"][train_idx].tolist(), strict=True)
+        ],
+        dtype=bool,
+    )
+    keep_train = _keep_best(train_idx[~in_held], keys, depth_a)
+    keep = np.zeros(len(keys), dtype=bool)
+    keep[keep_held] = True
+    keep[keep_train] = True
+
+    os.makedirs(out_dir, exist_ok=True)
+    paths = {s: os.path.join(out_dir, f"{s}.jsonl.gz") for s in ("train", "heldout")}
+    files = {s: gzip.open(p + ".part", "wt") for s, p in paths.items()}
+    try:
+        j = 0
+        for path, _, text in iter_lines(pattern):
+            if not text.strip():
+                continue
+            if keep[j]:
+                files[split_of(path)].write(text if text.endswith("\n") else text + "\n")
+            j += 1
+    finally:
+        for f in files.values():
+            f.close()
+    for p in paths.values():
+        os.replace(p + ".part", p)
+    counts = {
+        "lines_in": len(keys),
+        "train_in": int((~held_a).sum()),
+        "heldout_in": int(held_a.sum()),
+        "train_out": len(keep_train),
+        "heldout_out": len(keep_held),
+        "train_dropped_as_heldout": int(in_held.sum()),
+    }
+    with open(os.path.join(out_dir, "dedup.json"), "w") as f:
+        json.dump({"pattern": pattern, **counts}, f, indent=2)
+    return counts
+
+
+def dedup_main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(prog="iago data-dedup", description=dedup.__doc__.split("\n\n")[0])
+    ap.add_argument("pattern", help="shard glob, quoted, e.g. 'data/edax/*.jsonl.gz'")
+    ap.add_argument("--out", default="data/edax/final")
+    a = ap.parse_args(argv)
+    c = dedup(a.pattern, a.out)
+    print(
+        f"{c['lines_in']} lines in ({c['train_in']} train, {c['heldout_in']} held out) -> "
+        f"{c['train_out']} train, {c['heldout_out']} held out in {a.out} "
+        f"({c['train_dropped_as_heldout']} training lines dropped because the position is held out)"
+    )
 
 
 def main(argv: list[str] | None = None) -> None:
