@@ -1,4 +1,8 @@
-"""Runs only where Edax is installed (scripts/install_edax.sh, or IAGO_EDAX)."""
+"""Runs only where Edax is installed (scripts/install_edax.sh, or IAGO_EDAX).
+
+With IAGO_REQUIRE_EDAX=1 (set in CI), a missing Edax is a failure, not a skip."""
+
+import os
 
 import pytest
 
@@ -10,6 +14,8 @@ edax = pytest.importorskip("iago.edax")
 try:
     edax.find_edax()
 except FileNotFoundError:
+    if os.environ.get("IAGO_REQUIRE_EDAX") == "1":
+        raise
     pytest.skip("Edax not installed", allow_module_level=True)
 
 
