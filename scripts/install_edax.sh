@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Build Edax into third_party/edax/bin and unpack its evaluation weights next to it.
-# Verified on Linux x86-64 (gcc/clang). On Apple Silicon: ARCH=armv8-5a COMP=clang OS=osx.
+# Verified on Linux x86-64. On Apple Silicon: ARCH=armv8.5-a OS=osx (not armv8-5a, which clang
+# rejects, though Edax's README uses it); ARCH=armv8-a if that fails. COMP is ignored: the
+# Makefile uses $CC, and cc means clang.
 # third_party/ is gitignored: Edax is GPL-3 and is run as a separate process, never vendored.
 set -euo pipefail
 EDAX_REF="${EDAX_REF:-786421f355219ade872ce7285c1cab1eaf67836a}"  # 2026-10-13
