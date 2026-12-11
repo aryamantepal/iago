@@ -3,11 +3,12 @@
 With IAGO_REQUIRE_EDAX=1 (set in CI), a missing Edax is a failure, not a skip."""
 
 import os
+import random
 
 import pytest
 
 from iago.arena import match, random_openings
-from iago.board import Position, parse_sq
+from iago.board import PASS, Position, parse_sq
 from iago.players import EdaxPlayer, GreedyPlayer
 
 edax = pytest.importorskip("iago.edax")
@@ -59,3 +60,42 @@ def test_edax_beats_greedy():
     finally:
         edax4.close()
     assert res.score >= 0.9, res.line()
+
+
+def solve(p, alpha=-64, beta=64):
+    """Plain alpha-beta to the end of the game: the final disc difference for the side to move."""
+    if p.is_over():
+        return p.disc_diff()
+    moves = p.legal_moves()
+    if moves == [PASS]:
+        return -solve(p.play(PASS), -beta, -alpha)
+    best = -65
+    for m in moves:
+        v = -solve(p.play(m), -beta, -alpha)
+        best = max(best, v)
+        alpha = max(alpha, v)
+        if alpha >= beta:
+            break
+    return best
+
+
+def test_exact_labels_match_brute_force():
+    # #12: at 10 or fewer empties the exact label must equal a full minimax in Python, and the
+    # labelled move must achieve it.
+    from iago.datagen import Labeler
+
+    rng = random.Random(12)
+    positions = []
+    while len(positions) < 30:
+        p, target = Position.initial(), rng.randrange(4, 11)
+        while not p.is_over() and p.empties() > target:
+            p = p.play(rng.choice(p.legal_moves()))
+        if not p.is_over() and p.legal() and p.empties() <= 10:
+            positions.append(p)
+    with Labeler(8, 18) as lab:
+        for p in positions:
+            r = lab.label(p)
+            assert r["exact"] and r["empties"] <= 10
+            want = solve(p)
+            assert r["score"] == want, (p.to_str(), r)
+            assert -solve(p.play(parse_sq(r["move"]))) == want

@@ -3,7 +3,7 @@
 iago perft 8
 iago play greedy random
 iago match greedy random --openings 50
-iago datagen --games 1000 --label-level 12   (needs Edax)
+iago datagen --games 1000 --label-level 8 --exact-empties 18   (needs Edax)
 iago train --data 'data/edax/*.jsonl.gz'     (needs the train extra)
 """
 
