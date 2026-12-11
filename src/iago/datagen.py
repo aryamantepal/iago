@@ -9,7 +9,10 @@ with ``--exact-empties`` or fewer empty squares are solved exactly (Edax at dept
 60, so its score is the final disc difference with perfect play) by a second
 Edax process.
 
-Output: gzipped JSONL shards, one per worker, one line per position:
+Output, in ``--out``: ``manifest.json`` (settings, Edax and iago commits, start and end
+times of every run) and gzipped JSONL shards named by (seed, worker), one line per
+position. A finished shard gets a ``.done`` marker; rerunning the same command
+skips finished shards, so a stopped run can be resumed. Lines look like:
 ``{"pos": "<64 cells> <side>", "move": "f5", "score": 4.0, "level": 8, "empties": 40,
 "exact": false}``. An exact line has ``"level": 60`` and ``"exact": true``.
 
@@ -24,7 +27,9 @@ import gzip
 import json
 import multiprocessing as mp
 import random
+import subprocess
 import time
+from datetime import UTC, datetime
 from pathlib import Path
 
 from .board import PASS, Position, sq_name
@@ -72,20 +77,38 @@ class Labeler:
         self.close()
 
 
-def _worker(args: tuple[int, int, argparse.Namespace]) -> tuple[str, int, float]:
+def shard_path(out: str | Path, seed: int, wid: int) -> Path:
+    return Path(out) / f"shard-{seed}-{wid:03d}.jsonl.gz"
+
+
+def done_path(shard: Path) -> Path:
+    return shard.with_name(shard.name + ".done")
+
+
+def _worker(args: tuple[int, int, argparse.Namespace]) -> tuple[str, int, float, bool]:
+    """Writes one shard. Returns (path, positions, seconds, skipped).
+
+    The shard is written to ``<name>.part`` and renamed when the last game is done, then a
+    ``.done`` marker is written next to it; a rerun skips any shard whose marker exists and
+    starts the others over from their first game (same seed, so the same games)."""
     from .edax import Edax
 
     wid, n_games, a = args
+    exe = Path(a.edax) if getattr(a, "edax", None) else None
+    out = shard_path(a.out, a.seed, wid)
+    done = done_path(out)
+    if done.exists():
+        return str(out), json.loads(done.read_text())["positions"], 0.0, True
     rng = random.Random(a.seed * 1000 + wid)
-    out = Path(a.out) / f"shard-{a.seed}-{wid:03d}.jsonl.gz"
+    part = out.with_name(out.name + ".part")
     n = 0
     t0 = time.perf_counter()
     with (
-        Labeler(a.label_level, a.exact_empties) as labeler,
-        Edax(a.play_level) as mover,
-        gzip.open(out, "wt") as f,
+        Labeler(a.label_level, a.exact_empties, binary=exe) as labeler,
+        Edax(a.play_level, binary=exe) as mover,
+        gzip.open(part, "wt") as f,
     ):
-        for _ in range(n_games):
+        for g in range(n_games):
             p = Position.initial()
             ply = 0
             while not p.is_over():
@@ -99,7 +122,60 @@ def _worker(args: tuple[int, int, argparse.Namespace]) -> tuple[str, int, float]
                     m = mover.best(p).move
                 p = p.play(m)
                 ply += 1
-    return str(out), n, time.perf_counter() - t0
+            if a.progress_every and ((g + 1) % a.progress_every == 0 or g + 1 == n_games):
+                secs = time.perf_counter() - t0
+                print(
+                    f"[worker {wid:03d}] {g + 1}/{n_games} games, {n} positions, "
+                    f"{n / max(secs, 1e-9):.1f} positions/s",
+                    flush=True,
+                )
+    secs = time.perf_counter() - t0
+    part.replace(out)
+    done.write_text(json.dumps({"games": n_games, "positions": n, "seconds": round(secs, 1)}) + "\n")
+    return str(out), n, secs, False
+
+
+def _git_head(path: Path) -> str:
+    try:
+        r = subprocess.run(["git", "-C", str(path), "rev-parse", "HEAD"], capture_output=True, text=True)
+    except OSError:
+        return "unknown"
+    return r.stdout.strip() if r.returncode == 0 else "unknown"
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+SETTINGS = (
+    "games",
+    "workers",
+    "label_level",
+    "exact_empties",
+    "play_level",
+    "opening_plies",
+    "epsilon",
+    "seed",
+)
+
+
+def _write_json(path: Path, obj: dict) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(obj, indent=2) + "\n")
+    tmp.replace(path)
+
+
+def load_manifest(out: Path, settings: dict) -> dict:
+    """The output dir's manifest, or a new one. A rerun must use the same settings, because the
+    shard split and every game's random choices depend on them."""
+    path = out / "manifest.json"
+    if path.exists():
+        m = json.loads(path.read_text())
+        if m["settings"] != settings:
+            diff = {k: (m["settings"].get(k), v) for k, v in settings.items() if m["settings"].get(k) != v}
+            raise SystemExit(f"{path} was written with other settings (was, now): {diff}; use a new --out")
+        return m
+    return {"settings": settings, "start": None, "end": None, "complete": False, "positions": 0, "runs": []}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -118,22 +194,58 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--opening-plies", type=int, default=6)
     ap.add_argument("--epsilon", type=float, default=0.1)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument(
+        "--progress-every", type=int, default=50, help="print a progress line every N games per worker"
+    )
     return ap
 
 
 def main(argv: list[str] | None = None) -> None:
+    from .edax import find_edax
+
     a = build_parser().parse_args(argv)
-    Path(a.out).mkdir(parents=True, exist_ok=True)
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    settings = {k: getattr(a, k) for k in SETTINGS}
+    m = load_manifest(out, settings)
+    exe = find_edax().resolve()
+    run = {
+        "start": _now(),
+        "end": None,
+        "edax": str(exe),
+        "edax_commit": _git_head(exe.parent.parent),
+        "iago_commit": _git_head(Path(__file__).resolve().parent),
+    }
+    m["start"] = m["start"] or run["start"]
+    m["runs"].append(run)
+    _write_json(out / "manifest.json", m)
+
     per = [a.games // a.workers + (1 if i < a.games % a.workers else 0) for i in range(a.workers)]
+    a.edax = str(exe)  # resolved once here: worker processes may not see later env changes
     jobs = [(i, g, a) for i, g in enumerate(per) if g]
-    total = 0
+    total = new = skipped = 0
     t0 = time.perf_counter()
     with mp.Pool(len(jobs)) as pool:
-        for path, n, secs in pool.imap_unordered(_worker, jobs):
+        for path, n, secs, was_done in pool.imap_unordered(_worker, jobs):
             total += n
-            print(f"{path}: {n} positions in {secs:.0f}s ({n / max(secs, 1e-9):.1f}/s)")
+            if was_done:
+                skipped += 1
+                print(f"{path}: already done ({n} positions), skipped", flush=True)
+            else:
+                new += n
+                print(f"{path}: {n} positions in {secs:.0f}s ({n / max(secs, 1e-9):.1f}/s)", flush=True)
     dt = time.perf_counter() - t0
-    print(f"total {total} positions in {dt:.0f}s ({total / max(dt, 1e-9):.1f}/s across {len(jobs)} workers)")
+    run.update(end=_now(), positions_new=new, shards_skipped=skipped, seconds=round(dt, 1))
+    m.update(
+        end=run["end"],
+        positions=total,
+        complete=all(done_path(shard_path(out, a.seed, i)).exists() for i, _, _ in jobs),
+    )
+    _write_json(out / "manifest.json", m)
+    print(
+        f"total {total} positions ({new} new in {dt:.0f}s, {new / max(dt, 1e-9):.1f}/s across "
+        f"{len(jobs) - skipped} workers; {skipped} shards skipped)"
+    )
 
 
 if __name__ == "__main__":
