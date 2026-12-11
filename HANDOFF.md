@@ -15,3 +15,4 @@ See the GitHub issues, in order: timing test and Edax verification → data → 
 
 ## Log
 - 2026-12-10, scaffold session: wrote the scaffold and opened the roadmap issues.
+- 2026-12-11, LLM ladder (issue 5): `LLMPlayer.stats()` now reports moves, USD (from `IAGO_LLM_PRICE_IN/OUT`, `None` if unset), seconds and seconds per move, next to retries and fallbacks. Edits and a unit test only; nothing was run (static-only session, no shell), so pytest/ruff are still unverified. No `results/llm-ladder-*` yet: the runs need an endpoint, a spend cap and the Edax commit, none of which are set here.

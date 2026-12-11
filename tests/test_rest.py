@@ -77,6 +77,22 @@ def test_llm_reply_parsing():
     assert LLMPlayer.parse("Move: E6.", legal) == parse_sq("e6")
 
 
+def test_llm_cost_and_timing(monkeypatch):
+    monkeypatch.delenv("IAGO_LLM_PRICE_IN", raising=False)
+    monkeypatch.delenv("IAGO_LLM_PRICE_OUT", raising=False)
+    p = LLMPlayer("m")
+    p.prompt_tokens, p.completion_tokens = 1_000_000, 500_000
+    assert p.stats()["usd"] is None  # no price set: report None, never a guess
+    monkeypatch.setenv("IAGO_LLM_PRICE_IN", "2")
+    monkeypatch.setenv("IAGO_LLM_PRICE_OUT", "8")
+    p = LLMPlayer("m")
+    p.prompt_tokens, p.completion_tokens = 1_000_000, 500_000
+    assert abs(p.stats()["usd"] - 6.0) < 1e-9
+    assert p.stats()["sec_per_move"] is None  # no moves yet
+    p.moves, p.seconds = 4, 2.0
+    assert p.stats()["sec_per_move"] == 0.5
+
+
 def test_model_and_train_smoke(tmp_path):
     torch = pytest.importorskip("torch")
     from iago import train

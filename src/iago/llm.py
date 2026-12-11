@@ -4,6 +4,9 @@ Configure with environment variables:
 
 - ``IAGO_LLM_BASE_URL`` (default ``http://localhost:11434/v1``, Ollama)
 - ``IAGO_LLM_API_KEY`` (optional)
+- ``IAGO_LLM_PRICE_IN`` and ``IAGO_LLM_PRICE_OUT``: USD per million prompt and
+  completion tokens, from the provider's price list (optional; without them the
+  cost is reported as ``None`` rather than guessed)
 
 The prompt shows the board, whose turn it is, and the list of legal moves (so
 the test is choosing well, not finding legal squares; ``show_legal=False`` is
@@ -18,6 +21,7 @@ import json
 import os
 import random
 import re
+import time
 import urllib.request
 
 from .board import BLACK, PASS, Position, sq_name
@@ -49,8 +53,11 @@ class LLMPlayer:
         self.rng = random.Random(seed)
         self.base = os.environ.get("IAGO_LLM_BASE_URL", "http://localhost:11434/v1").rstrip("/")
         self.key = os.environ.get("IAGO_LLM_API_KEY", "")
-        self.calls = self.retries = self.fallbacks = 0
+        self.price_in = _env_float("IAGO_LLM_PRICE_IN")
+        self.price_out = _env_float("IAGO_LLM_PRICE_OUT")
+        self.calls = self.retries = self.fallbacks = self.moves = 0
         self.prompt_tokens = self.completion_tokens = 0
+        self.seconds = 0.0
 
     def _chat(self, messages: list[dict]) -> str:
         body = {"model": self.model, "messages": messages, "temperature": self.temperature}
@@ -81,6 +88,13 @@ class LLMPlayer:
         return None
 
     def choose(self, pos: Position) -> int:
+        t0 = time.perf_counter()
+        m = self._pick(pos)
+        self.seconds += time.perf_counter() - t0
+        self.moves += 1
+        return m
+
+    def _pick(self, pos: Position) -> int:
         legal = pos.legal_moves()
         if legal == [PASS]:
             return PASS
@@ -102,11 +116,26 @@ class LLMPlayer:
             m = self.rng.choice(legal)
         return m
 
+    def usd(self) -> float | None:
+        if self.price_in is None or self.price_out is None:
+            return None
+        return (self.prompt_tokens * self.price_in + self.completion_tokens * self.price_out) / 1e6
+
     def stats(self) -> dict:
+        """Totals since this player was built; divide by games played for per-game figures."""
         return {
+            "moves": self.moves,
             "calls": self.calls,
             "retries": self.retries,
             "fallbacks": self.fallbacks,
             "prompt_tokens": self.prompt_tokens,
             "completion_tokens": self.completion_tokens,
+            "usd": self.usd(),
+            "seconds": round(self.seconds, 3),
+            "sec_per_move": round(self.seconds / self.moves, 3) if self.moves else None,
         }
+
+
+def _env_float(name: str) -> float | None:
+    raw = os.environ.get(name, "")
+    return float(raw) if raw else None
