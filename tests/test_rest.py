@@ -61,11 +61,17 @@ def test_wilson():
 
 
 def test_edax_reply_parsing():
-    assert parse_go_reply("=== F5/2.50/0.01").move == parse_sq("f5")
+    # Lines copied from Edax 786421f in -nboard mode.
+    assert parse_go_reply("=== f5 0.00 0.0").move == parse_sq("f5")
+    got = parse_go_reply("=== d6 -1.00 0.0")
+    assert got.move == parse_sq("d6") and got.score == -1.0
+    assert parse_go_reply("=== c5 12.00 0.3").score == 12.0
+    for other in ("status Edax is thinking", "nodestats 14969 0.00", "set myname Edax8", "pong 1"):
+        assert parse_go_reply(other) is None
+    # Older or other NBoard engines.
     assert parse_go_reply("=== F5/2.50/0.01").score == 2.5
     assert parse_go_reply("=== c4").score is None
     assert parse_go_reply("=== PA").move == PASS
-    assert parse_go_reply("status thinking") is None
     ggf = to_ggf(Position.initial())
     assert "BO[8 " in ggf and ggf.count("*") >= 2
 

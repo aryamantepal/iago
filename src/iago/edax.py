@@ -1,18 +1,18 @@
 """Drive Edax (https://github.com/abulmo/edax-reversi) over the NBoard protocol.
 
-Edax started with ``-nboard`` reads NBoard commands on stdin:
+Verified against Edax commit 786421f (2026-10-13) with the v4.4 weights:
 
-- ``nboard 2`` opens the session,
-- ``set depth N`` sets the search level,
-- ``set game <GGF>`` loads a position (the ``BO[...]`` field holds any board),
-- ``go`` answers ``=== <move>[/<eval>[/<time>]]``,
-- ``ping N`` answers ``pong N``, which we use to drain output in step.
+- start it with ``-nboard`` from the directory that holds ``data/eval.dat``;
+- ``nboard 1`` opens the session (Edax rejects any other version);
+- ``set depth N`` sets the search level and answers ``set myname EdaxN``;
+- ``set game <GGF>`` loads a position (the ``BO[...]`` field holds any board);
+- ``go`` answers ``status ...`` and ``nodestats ...`` lines, then
+  ``=== <move> <eval> <seconds>``, for example ``=== d6 -1.00 0.0``: the move in
+  lower case and the eval in discs from the side to move's view;
+- ``ping N`` answers ``pong N``.
 
-UNVERIFIED: this driver was written from the protocol description and has not
-yet been run against a real Edax binary. Issue "Edax: build, pin, and verify
-the driver" covers pinning a commit, confirming the reply format, and the sign
-convention of the eval (we assume it is from the side to move's view, in
-discs). ``parse_go_reply`` is the only parsing code; fix it there.
+We never send ``go`` for a side with no legal move, so how Edax spells a pass
+does not matter here.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from pathlib import Path
 
 from .board import BLACK, PASS, Position, parse_sq
 
-GO_REPLY = re.compile(r"^===\s+([A-Ha-h][1-8]|PA|PASS|pass|pa)(?:/([-+]?\d+(?:\.\d+)?))?")
+GO_REPLY = re.compile(r"^===\s+([A-Ha-h][1-8]|PA|PS|PASS|pass|pa|ps)(?:[\s/]+([-+]?\d+(?:\.\d+)?))?")
 
 
 @dataclass(frozen=True)
@@ -40,7 +40,7 @@ def parse_go_reply(line: str) -> EdaxMove | None:
     if not m:
         return None
     mv = m.group(1).lower()
-    move = PASS if mv in ("pa", "pass") else parse_sq(mv)
+    move = PASS if mv in ("pa", "ps", "pass") else parse_sq(mv)
     score = float(m.group(2)) if m.group(2) is not None else None
     return EdaxMove(move, score)
 
@@ -58,9 +58,9 @@ def find_edax() -> Path:
     env = os.environ.get("IAGO_EDAX")
     if env:
         return Path(env)
-    for cand in (Path("third_party/edax/bin/edax"), Path("third_party/edax/bin/lEdax-x64-modern")):
-        if cand.exists():
-            return cand
+    bins = sorted(Path("third_party/edax/bin").glob("?Edax*"))
+    if bins:
+        return bins[0]
     which = shutil.which("edax")
     if which:
         return Path(which)
@@ -70,12 +70,14 @@ def find_edax() -> Path:
 class Edax:
     """One Edax process. Not thread-safe: use one per worker."""
 
-    def __init__(self, level: int = 10, binary: Path | None = None):
+    def __init__(self, level: int = 10, binary: Path | None = None, threads: int = 1):
+        """``threads`` is Edax's ``-n``. Edax defaults to every CPU; we default to 1 so parallel
+        data workers don't fight over cores and a search is reproducible."""
         exe = binary or find_edax()
         # Edax looks for data/eval.dat relative to its working directory.
-        cwd = exe.resolve().parent.parent
+        cwd = exe.resolve().parent
         self.proc = subprocess.Popen(
-            [str(exe.resolve()), "-nboard"],
+            [str(exe.resolve()), "-nboard", "-n", str(threads)],
             cwd=cwd,
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
@@ -84,7 +86,7 @@ class Edax:
             bufsize=1,
         )
         self._ping = 0
-        self._send("nboard 2")
+        self._send("nboard 1")
         self.level = -1
         self.set_level(level)
 

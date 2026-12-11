@@ -16,6 +16,7 @@ from iago.board import Position, perft
 ap = argparse.ArgumentParser()
 ap.add_argument("--edax", type=int, nargs="*", default=[])
 ap.add_argument("--positions", type=int, default=200)
+ap.add_argument("--threads", type=int, default=1)
 a = ap.parse_args()
 
 t0 = time.perf_counter()
@@ -38,13 +39,13 @@ for op in random_openings(a.positions, 6, seed=0):
 for level in a.edax:
     from iago.edax import Edax
 
-    with Edax(level) as e:
+    with Edax(level, threads=a.threads) as e:
         t0 = time.perf_counter()
         for p in positions:
             e.best(p)
         dt = time.perf_counter() - t0
     print(
-        f"edax level {level}: {len(positions) / dt:.1f} labels/s on one core ({dt / len(positions) * 1000:.1f} ms each)"
+        f"edax level {level}: {len(positions) / dt:.1f} labels/s with {a.threads} thread(s) ({dt / len(positions) * 1000:.1f} ms each)"
     )
 
 try:
