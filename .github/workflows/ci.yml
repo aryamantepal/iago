@@ -8,5 +8,15 @@ jobs:
       - uses: astral-sh/setup-uv@v5
       - run: uv venv && uv pip install -e '.[dev]' && uv pip install torch --index-url https://download.pytorch.org/whl/cpu
       - run: .venv/bin/ruff check . && .venv/bin/ruff format --check .
-      - run: .venv/bin/pytest -q
+      # Edax (GPL-3) is built here, never committed. The cache holds the clone, the build and the
+      # weights; the key changes whenever the install script (and so the pinned commit) does.
+      - uses: actions/cache@v4
+        with:
+          path: third_party/edax
+          key: edax-${{ runner.os }}-${{ hashFiles('scripts/install_edax.sh') }}
+      - run: bash scripts/install_edax.sh
+      # IAGO_REQUIRE_EDAX makes the live tests fail instead of skip if Edax didn't install.
+      - run: .venv/bin/pytest -q -rs
+        env:
+          IAGO_REQUIRE_EDAX: "1"
       - run: .venv/bin/pytest -q -m slow
