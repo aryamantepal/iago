@@ -56,6 +56,9 @@ class EdaxPlayer:
     def choose(self, pos: Position) -> int:
         return self.engine.best(pos).move
 
+    def close(self) -> None:
+        self.engine.close()
+
 
 def make_player(spec: str, seed: int = 0) -> Player:
     kind, _, arg = spec.partition(":")
