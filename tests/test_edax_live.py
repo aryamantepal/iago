@@ -47,5 +47,9 @@ def test_level_changes_and_white_to_move(engine):
 
 
 def test_edax_beats_greedy():
-    res = match(EdaxPlayer(4), GreedyPlayer(0), random_openings(5, 6, seed=0))
+    edax4 = EdaxPlayer(4)
+    try:
+        res = match(edax4, GreedyPlayer(0), random_openings(5, 6, seed=0))
+    finally:
+        edax4.close()
     assert res.score >= 0.9, res.line()
