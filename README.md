@@ -4,7 +4,7 @@ A sub-1M-parameter Othello net that plays with **no search**: one forward pass p
 
 The target headline: *"N-parameter net, no search, beats Edax level K and every LLM we tried."* Edax level K is the claim that matters. LLMs are known to be weak at Othello, so beating them is the floor, not the result.
 
-Status: scaffold. The rules engine is tested against published perft counts. The Edax driver, data generation and training are written but have not run against a real Edax binary yet. See [`HANDOFF.md`](HANDOFF.md) and [`docs/plan.md`](docs/plan.md).
+Status: scaffold. The rules engine is tested against published perft counts. The Edax driver is verified against Edax 786421f with the v4.4 weights. Data generation and training haven't been run at scale. See [`HANDOFF.md`](HANDOFF.md) and [`docs/plan.md`](docs/plan.md).
 
 ## Why Othello
 
@@ -19,7 +19,7 @@ Status: scaffold. The rules engine is tested against published perft counts. The
 | `iago.board` | Bitboard rules: legal moves, flips, passes, end of game, scoring with empties going to the winner. Positions are immutable. |
 | `iago.players` | `random`, `greedy`, `edax:<level>`, `net:<ckpt>`, `llm:<model>`, all built from spec strings. |
 | `iago.arena` | Matches on paired openings (each opening played once with each colour), Wilson 95% intervals, and JSONL game logs. |
-| `iago.edax` | Edax over the NBoard protocol. **Not yet verified against a real binary.** |
+| `iago.edax` | Edax over the NBoard protocol, one thread per process, verified against the pinned build. |
 | `iago.datagen` | Edax self-play with random openings and ε-random moves, where every position is labelled with Edax's move and eval at a fixed level. |
 | `iago.encode` | 3×8×8 input planes (mine, theirs, legal) and the 8 board symmetries. |
 | `iago.model` | A small ResNet with policy and value heads. The default is 64 channels × 6 blocks ≈ 0.46M params. |

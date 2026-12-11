@@ -1,21 +1,34 @@
 #!/usr/bin/env bash
-# Build Edax into third_party/edax and fetch its evaluation weights.
-# UNVERIFIED end to end: pin EDAX_REF to the commit you build and record it in HANDOFF.md.
+# Build Edax into third_party/edax/bin and unpack its evaluation weights next to it.
+# Verified on Linux x86-64 (gcc/clang). On Apple Silicon: ARCH=armv8-5a COMP=clang OS=osx.
+# third_party/ is gitignored: Edax is GPL-3 and is run as a separate process, never vendored.
 set -euo pipefail
-EDAX_REF="${EDAX_REF:-master}"
-ARCH="${ARCH:-x64-modern}"   # use ARCH=armv8 (or see src/makefile) on Apple Silicon
+EDAX_REF="${EDAX_REF:-786421f355219ade872ce7285c1cab1eaf67836a}"  # 2026-10-13
+EVAL_URL="${EVAL_URL:-https://github.com/abulmo/edax-reversi/releases/download/v4.4/eval.7z}"
+ARCH="${ARCH:-x86-64-v3}"
+COMP="${COMP:-gcc}"
+OS="${OS:-$(uname -s | tr '[:upper:]' '[:lower:]' | sed 's/darwin/osx/')}"
 DEST=third_party/edax
+PY="${PY:-.venv/bin/python}"
+
 mkdir -p third_party
 if [ ! -d "$DEST/.git" ]; then
   git clone https://github.com/abulmo/edax-reversi "$DEST"
 fi
-git -C "$DEST" checkout "$EDAX_REF"
+git -C "$DEST" fetch -q origin "$EDAX_REF" 2>/dev/null || true
+git -C "$DEST" checkout -q "$EDAX_REF"
 mkdir -p "$DEST/bin"
-(cd "$DEST/src" && make build ARCH="$ARCH" COMP=gcc OS=linux)
-# The weights ship as a release asset (eval.7z) holding data/eval.dat.
-if [ ! -f "$DEST/data/eval.dat" ]; then
-  echo "Download eval.7z from https://github.com/abulmo/edax-reversi/releases and unpack it so that"
-  echo "  $DEST/data/eval.dat exists, then rerun this script or set IAGO_EDAX to the binary."
+(cd "$DEST/src" && make build ARCH="$ARCH" COMP="$COMP" OS="$OS")
+
+if [ ! -f "$DEST/bin/data/eval.dat" ]; then
+  curl -sSL -o "$DEST/bin/eval.7z" "$EVAL_URL"
+  if command -v 7z >/dev/null; then
+    (cd "$DEST/bin" && 7z x -y eval.7z >/dev/null)
+  else
+    "$PY" -m pip show py7zr >/dev/null 2>&1 || uv pip install -q py7zr
+    "$PY" -c "import py7zr,sys; py7zr.SevenZipFile(sys.argv[1]).extractall(sys.argv[2])" "$DEST/bin/eval.7z" "$DEST/bin"
+  fi
 fi
+test -f "$DEST/bin/data/eval.dat"
 ls "$DEST/bin"
 echo "Edax commit: $(git -C "$DEST" rev-parse HEAD)"
