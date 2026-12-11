@@ -35,7 +35,7 @@ uv venv && uv pip install -e '.[dev,train]'
 .venv/bin/iago match greedy random --openings 50
 
 scripts/install_edax.sh                  # then: python scripts/timing.py --edax 4 8 12 16
-.venv/bin/iago datagen --games 2000 --label-level 12 --play-level 4
+.venv/bin/iago datagen --games 2000 --label-level 8 --exact-empties 18 --play-level 4
 .venv/bin/iago train --data 'data/edax/*.jsonl.gz' --out checkpoints/net.pt
 .venv/bin/iago match net:checkpoints/net.pt edax:4 --openings 100 --log runs/net-vs-edax4.jsonl
 
