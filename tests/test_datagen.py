@@ -61,3 +61,47 @@ def test_exact_off(fake_edax, tmp_path):
 def test_defaults_follow_the_budget():
     ap_defaults = {a.dest: a.default for a in datagen.build_parser()._actions}
     assert ap_defaults["label_level"] == 8 and ap_defaults["exact_empties"] == 18
+
+
+def test_manifest_and_progress(fake_edax, tmp_path, capfd):
+    out = tmp_path / "d"
+    datagen.main(
+        ["--out", str(out), "--games", "4", "--workers", "2", "--progress-every", "1", "--seed", "3"]
+    )
+    m = json.loads((out / "manifest.json").read_text())
+    assert m["settings"]["games"] == 4 and m["settings"]["seed"] == 3 and m["settings"]["exact_empties"] == 18
+    assert m["complete"] and m["positions"] == len(read_lines(out))
+    assert m["start"] <= m["end"] and len(m["runs"]) == 1
+    for k in ("edax_commit", "iago_commit", "start", "end"):
+        assert m["runs"][0][k]
+    text = capfd.readouterr().out
+    assert "[worker 000] 1/2 games" in text and "[worker 001] 2/2 games" in text
+    assert "positions/s" in text
+
+
+def test_rerun_skips_done_shards_and_redoes_the_rest(fake_edax, tmp_path, capfd):
+    out = tmp_path / "d"
+    args = ["--out", str(out), "--games", "4", "--workers", "2", "--epsilon", "0.3"]
+    datagen.main(args)
+    first = {p.name: gzip.open(p, "rt").read() for p in out.glob("*.jsonl.gz")}
+    assert len(first) == 2 and len(list(out.glob("*.done"))) == 2
+    # Pretend worker 1 was killed mid-shard: no marker, a half-written .part, no shard.
+    shard1 = datagen.shard_path(out, 0, 1)
+    datagen.done_path(shard1).unlink()
+    shard1.rename(shard1.with_name(shard1.name + ".part"))
+    capfd.readouterr()
+    datagen.main(args)
+    text = capfd.readouterr().out
+    assert "shard-0-000.jsonl.gz: already done" in text
+    assert "shard-0-001.jsonl.gz: " in text and "shard-0-001.jsonl.gz: already done" not in text
+    assert {p.name: gzip.open(p, "rt").read() for p in out.glob("*.jsonl.gz")} == first
+    assert not list(out.glob("*.part"))
+    m = json.loads((out / "manifest.json").read_text())
+    assert len(m["runs"]) == 2 and m["runs"][1]["shards_skipped"] == 1 and m["complete"]
+
+
+def test_rerun_with_other_settings_is_refused(fake_edax, tmp_path):
+    out = tmp_path / "d"
+    datagen.main(["--out", str(out), "--games", "2", "--workers", "1"])
+    with pytest.raises(SystemExit, match="other settings"):
+        datagen.main(["--out", str(out), "--games", "2", "--workers", "1", "--label-level", "9"])
