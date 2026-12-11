@@ -120,3 +120,27 @@ def test_model_and_train_smoke(tmp_path):
     res = match(player, RandomPlayer(3), random_openings(3, 4, seed=1))
     assert res.games == 6
     torch.manual_seed(0)
+
+
+def test_train_validates_on_heldout_games(tmp_path, capsys):
+    pytest.importorskip("torch")
+    from iago import train
+    from iago.board import sq_name
+
+    rng = random.Random(1)
+    g = GreedyPlayer(0)
+    for name, n in (("train", 120), ("heldout", 30)):
+        with gzip.open(tmp_path / f"{name}.jsonl.gz", "wt") as f:
+            k = 0
+            while k < n:
+                p = random_position(rng, rng.randrange(0, 50))
+                if p.is_over() or p.legal_moves() == [PASS]:
+                    continue
+                f.write(json.dumps({"pos": p.to_str(), "move": sq_name(g.choose(p)), "score": 1.0}) + "\n")
+                k += 1
+    args = ["--data", str(tmp_path / "train.jsonl.gz"), "--out", str(tmp_path / "net.pt"), "--epochs", "1"]
+    args += ["--channels", "8", "--blocks", "1", "--batch", "64"]
+    train.main([*args, "--val-data", str(tmp_path / "heldout.jsonl.gz")])
+    assert "120 train / 30 val positions" in capsys.readouterr().out
+    train.main([*args, "--val-data", str(tmp_path / "nothing-*.jsonl.gz"), "--val-frac", "0.1"])
+    assert "by position instead" in capsys.readouterr().out

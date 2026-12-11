@@ -96,7 +96,7 @@ def test_rerun_skips_done_shards_and_redoes_the_rest(fake_edax, tmp_path, capsys
     args = ["--out", str(out), "--games", "4", "--workers", "2", "--epsilon", "0.3"]
     datagen.main(args)
     first = {p.name: gzip.open(p, "rt").read() for p in out.glob("*.jsonl.gz")}
-    assert len(first) == 2 and len(list(out.glob("*.done"))) == 2
+    assert len(first) == 4 and len(list(out.glob("*.done"))) == 2  # a training and a held-out file each
     # Pretend worker 1 was killed mid-shard: no marker, a half-written .part, no shard.
     shard1 = datagen.shard_path(out, 0, 1)
     datagen.done_path(shard1).unlink()
@@ -117,3 +117,32 @@ def test_rerun_with_other_settings_is_refused(fake_edax, tmp_path):
     datagen.main(["--out", str(out), "--games", "2", "--workers", "1"])
     with pytest.raises(SystemExit, match="other settings"):
         datagen.main(["--out", str(out), "--games", "2", "--workers", "1", "--label-level", "9"])
+
+
+def test_heldout_split_is_by_whole_game(fake_edax, tmp_path):
+    from iago import dataset
+
+    out = tmp_path / "d"
+    datagen.main(["--out", str(out), "--games", "8", "--workers", "2", "--heldout-frac", "0.5"])
+    split_of = {}
+    for path in sorted(out.glob("*.jsonl.gz")):
+        with gzip.open(path, "rt") as f:
+            for line in f:
+                r = json.loads(line)
+                split = path.name.split("-")[0]
+                assert split_of.setdefault(r["game"], split) == split
+                assert datagen.is_heldout(r["game"], 0.5) == (split == "heldout")
+    assert set(split_of.values()) == {"shard", "heldout"}
+    assert len(split_of) == 8
+    m = json.loads((out / "manifest.json").read_text())
+    held = sum(1 for p in out.glob("heldout-*.jsonl.gz") for _ in gzip.open(p, "rt"))
+    assert m["heldout_positions"] == held > 0 and m["settings"]["heldout_frac"] == 0.5
+    st = dataset.check(str(out / "*.jsonl.gz"))
+    assert st.invalid == 0 and st.heldout == held and len(st.games) == 8
+
+
+def test_heldout_fraction():
+    ids = [datagen.game_id(0, w, g) for w in range(4) for g in range(2500)]
+    share = sum(datagen.is_heldout(i, 0.02) for i in ids) / len(ids)
+    assert 0.015 < share < 0.025
+    assert not any(datagen.is_heldout(i, 0.0) for i in ids)

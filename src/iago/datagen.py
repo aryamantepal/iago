@@ -11,10 +11,15 @@ Edax process.
 
 Output, in ``--out``: ``manifest.json`` (settings, Edax and iago commits, start and end
 times of every run) and gzipped JSONL shards named by (seed, worker), one line per
-position. A finished shard gets a ``.done`` marker; rerunning the same command
-skips finished shards, so a stopped run can be resumed. Lines look like:
+position. Each worker writes ``shard-<seed>-<worker>.jsonl.gz`` for training and
+``heldout-<seed>-<worker>.jsonl.gz`` for whole games set aside (``--heldout-frac``), so
+validation never sees a position from a game it trained on. A finished worker gets a
+``.done`` marker; rerunning the same command skips finished workers, so a stopped run can
+be resumed. Lines look like:
 ``{"pos": "<64 cells> <side>", "move": "f5", "score": 4.0, "level": 8, "empties": 40,
-"exact": false}``. An exact line has ``"level": 60`` and ``"exact": true``.
+"exact": false, "game": "0-003-000017"}``. An exact line has ``"level": 60`` and
+``"exact": true``. ``iago data-dedup`` then merges the shards without symmetric
+duplicates.
 
 The labelling cost dominates. Run ``scripts/timing.py`` first to pick levels
 that fit the budget.
@@ -29,6 +34,7 @@ import multiprocessing as mp
 import random
 import subprocess
 import time
+import zlib
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -77,8 +83,19 @@ class Labeler:
         self.close()
 
 
-def shard_path(out: str | Path, seed: int, wid: int) -> Path:
-    return Path(out) / f"shard-{seed}-{wid:03d}.jsonl.gz"
+def shard_path(out: str | Path, seed: int, wid: int, split: str = "shard") -> Path:
+    """``shard-<seed>-<worker>.jsonl.gz`` for training, ``heldout-...`` for the held-out games."""
+    return Path(out) / f"{split}-{seed}-{wid:03d}.jsonl.gz"
+
+
+def game_id(seed: int, wid: int, g: int) -> str:
+    return f"{seed}-{wid:03d}-{g:06d}"
+
+
+def is_heldout(game: str, frac: float) -> bool:
+    """Whole games go to the held-out split, chosen by a hash of the game id: stable across
+    reruns, and independent of the random stream that plays the games."""
+    return zlib.crc32(game.encode()) / 2**32 < frac
 
 
 def done_path(shard: Path) -> Path:
@@ -86,11 +103,12 @@ def done_path(shard: Path) -> Path:
 
 
 def _worker(args: tuple[int, int, argparse.Namespace]) -> tuple[str, int, float, bool]:
-    """Writes one shard. Returns (path, positions, seconds, skipped).
+    """Writes one worker's shard and its held-out shard. Returns (path, positions, seconds, skipped).
 
-    The shard is written to ``<name>.part`` and renamed when the last game is done, then a
-    ``.done`` marker is written next to it; a rerun skips any shard whose marker exists and
-    starts the others over from their first game (same seed, so the same games)."""
+    Both are written to ``<name>.part`` and renamed when the last game is done, then a
+    ``.done`` marker is written next to the training shard; a rerun skips any worker whose
+    marker exists and starts the others over from their first game (same seed, so the same
+    games)."""
     from .edax import Edax
 
     wid, n_games, a = args
@@ -99,23 +117,29 @@ def _worker(args: tuple[int, int, argparse.Namespace]) -> tuple[str, int, float,
     done = done_path(out)
     if done.exists():
         return str(out), json.loads(done.read_text())["positions"], 0.0, True
+    held = shard_path(a.out, a.seed, wid, "heldout")
     rng = random.Random(a.seed * 1000 + wid)
-    part = out.with_name(out.name + ".part")
-    n = 0
+    part, held_part = (x.with_name(x.name + ".part") for x in (out, held))
+    n = n_held = 0
     t0 = time.perf_counter()
     with (
         Labeler(a.label_level, a.exact_empties, binary=exe) as labeler,
         Edax(a.play_level, binary=exe) as mover,
-        gzip.open(part, "wt") as f,
+        gzip.open(part, "wt") as train_f,
+        gzip.open(held_part, "wt") as held_f,
     ):
         for g in range(n_games):
+            gid = game_id(a.seed, wid, g)
+            heldout = is_heldout(gid, a.heldout_frac)
+            f = held_f if heldout else train_f
             p = Position.initial()
             ply = 0
             while not p.is_over():
                 moves = p.legal_moves()
                 if moves != [PASS] and ply >= a.opening_plies:
-                    f.write(json.dumps(labeler.label(p)) + "\n")
+                    f.write(json.dumps({**labeler.label(p), "game": gid}) + "\n")
                     n += 1
+                    n_held += heldout
                 if ply < a.opening_plies or rng.random() < a.epsilon:
                     m = rng.choice(moves)
                 else:
@@ -130,8 +154,10 @@ def _worker(args: tuple[int, int, argparse.Namespace]) -> tuple[str, int, float,
                     flush=True,
                 )
     secs = time.perf_counter() - t0
+    held_part.replace(held)
     part.replace(out)
-    done.write_text(json.dumps({"games": n_games, "positions": n, "seconds": round(secs, 1)}) + "\n")
+    info = {"games": n_games, "positions": n, "heldout_positions": n_held, "seconds": round(secs, 1)}
+    done.write_text(json.dumps(info) + "\n")
     return str(out), n, secs, False
 
 
@@ -156,6 +182,7 @@ SETTINGS = (
     "opening_plies",
     "epsilon",
     "seed",
+    "heldout_frac",
 )
 
 
@@ -194,6 +221,12 @@ def build_parser() -> argparse.ArgumentParser:
     ap.add_argument("--opening-plies", type=int, default=6)
     ap.add_argument("--epsilon", type=float, default=0.1)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument(
+        "--heldout-frac",
+        type=float,
+        default=0.02,
+        help="share of games (whole games, not positions) written to heldout-*.jsonl.gz",
+    )
     ap.add_argument(
         "--progress-every", type=int, default=50, help="print a progress line every N games per worker"
     )
@@ -236,10 +269,12 @@ def main(argv: list[str] | None = None) -> None:
                 print(f"{path}: {n} positions in {secs:.0f}s ({n / max(secs, 1e-9):.1f}/s)", flush=True)
     dt = time.perf_counter() - t0
     run.update(end=_now(), positions_new=new, shards_skipped=skipped, seconds=round(dt, 1))
+    markers = [done_path(shard_path(out, a.seed, i)) for i, _, _ in jobs]
     m.update(
         end=run["end"],
         positions=total,
-        complete=all(done_path(shard_path(out, a.seed, i)).exists() for i, _, _ in jobs),
+        heldout_positions=sum(json.loads(d.read_text())["heldout_positions"] for d in markers if d.exists()),
+        complete=all(d.exists() for d in markers),
     )
     _write_json(out / "manifest.json", m)
     print(

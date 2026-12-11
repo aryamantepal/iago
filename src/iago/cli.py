@@ -5,6 +5,7 @@ iago play greedy random
 iago match greedy random --openings 50
 iago datagen --games 1000 --label-level 8 --exact-empties 18   (needs Edax)
 iago data-check 'data/edax/*.jsonl.gz'      (validate shards, print dataset stats)
+iago data-dedup 'data/edax/*.jsonl.gz'      (one line per position, train and held-out files)
 iago train --data 'data/edax/*.jsonl.gz'     (needs the train extra)
 """
 
@@ -30,6 +31,10 @@ def main(argv: list[str] | None = None) -> None:
         from .dataset import main as dc
 
         return dc(argv[1:])
+    if argv and argv[0] == "data-dedup":
+        from .dataset import dedup_main
+
+        return dedup_main(argv[1:])
     if argv and argv[0] == "train":
         from .train import main as tr
 
@@ -51,6 +56,7 @@ def main(argv: list[str] | None = None) -> None:
     p.add_argument("--log", help="append every game to this JSONL file")
     sub.add_parser("datagen")
     sub.add_parser("data-check")
+    sub.add_parser("data-dedup")
     sub.add_parser("train")
     a = ap.parse_args(argv)
 
