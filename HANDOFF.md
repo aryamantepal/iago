@@ -15,3 +15,4 @@ See the GitHub issues, in order: timing test and Edax verification → data → 
 
 ## Log
 - 2026-12-10, scaffold session: wrote the scaffold and opened the roadmap issues.
+- 2026-12-11, pr-template session (#11): added `.github/pull_request_template.md` with the review checklist.
