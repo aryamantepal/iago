@@ -94,6 +94,7 @@ def _worker(args: tuple[int, int, argparse.Namespace]) -> tuple[str, int, float,
     from .edax import Edax
 
     wid, n_games, a = args
+    exe = Path(a.edax) if getattr(a, "edax", None) else None
     out = shard_path(a.out, a.seed, wid)
     done = done_path(out)
     if done.exists():
@@ -103,8 +104,8 @@ def _worker(args: tuple[int, int, argparse.Namespace]) -> tuple[str, int, float,
     n = 0
     t0 = time.perf_counter()
     with (
-        Labeler(a.label_level, a.exact_empties) as labeler,
-        Edax(a.play_level) as mover,
+        Labeler(a.label_level, a.exact_empties, binary=exe) as labeler,
+        Edax(a.play_level, binary=exe) as mover,
         gzip.open(part, "wt") as f,
     ):
         for g in range(n_games):
@@ -220,6 +221,7 @@ def main(argv: list[str] | None = None) -> None:
     _write_json(out / "manifest.json", m)
 
     per = [a.games // a.workers + (1 if i < a.games % a.workers else 0) for i in range(a.workers)]
+    a.edax = str(exe)  # resolved once here: worker processes may not see later env changes
     jobs = [(i, g, a) for i, g in enumerate(per) if g]
     total = new = skipped = 0
     t0 = time.perf_counter()
