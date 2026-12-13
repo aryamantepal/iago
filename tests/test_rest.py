@@ -99,7 +99,7 @@ def test_model_and_train_smoke(tmp_path):
             if p.is_over() or p.legal_moves() == [PASS]:
                 continue
             f.write(json.dumps({"pos": p.to_str(), "move": sq_name(g.choose(p)), "score": None}) + "\n")
-    out = tmp_path / "net.pt"
+    out = tmp_path / "run"
     train.main(
         [
             "--data",
@@ -116,7 +116,8 @@ def test_model_and_train_smoke(tmp_path):
             "64",
         ]
     )
-    player = NetPlayer(load(str(out)))
+    player = NetPlayer(load(str(out / "best.pt")))
+    assert n_params(load(str(out / "last.pt"))) == n_params(player.model)
     res = match(player, RandomPlayer(3), random_openings(3, 4, seed=1))
     assert res.games == 6
     torch.manual_seed(0)
@@ -138,9 +139,19 @@ def test_train_validates_on_heldout_games(tmp_path, capsys):
                     continue
                 f.write(json.dumps({"pos": p.to_str(), "move": sq_name(g.choose(p)), "score": 1.0}) + "\n")
                 k += 1
-    args = ["--data", str(tmp_path / "train.jsonl.gz"), "--out", str(tmp_path / "net.pt"), "--epochs", "1"]
+    args = ["--data", str(tmp_path / "train.jsonl.gz"), "--epochs", "1"]
     args += ["--channels", "8", "--blocks", "1", "--batch", "64"]
-    train.main([*args, "--val-data", str(tmp_path / "heldout.jsonl.gz")])
+    train.main([*args, "--out", str(tmp_path / "a"), "--val-data", str(tmp_path / "heldout.jsonl.gz")])
     assert "120 train / 30 val positions" in capsys.readouterr().out
-    train.main([*args, "--val-data", str(tmp_path / "nothing-*.jsonl.gz"), "--val-frac", "0.1"])
+    train.main(
+        [
+            *args,
+            "--out",
+            str(tmp_path / "b"),
+            "--val-data",
+            str(tmp_path / "nothing-*.jsonl.gz"),
+            "--val-frac",
+            "0.1",
+        ]
+    )
     assert "by position instead" in capsys.readouterr().out
