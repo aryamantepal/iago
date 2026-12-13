@@ -25,6 +25,7 @@ Status: scaffold. The rules engine is tested against published perft counts. The
 | `iago.encode` | 3×8×8 input planes (mine, theirs, legal) and the 8 board symmetries. |
 | `iago.model` | A small ResNet with policy and value heads. The default is 64 channels × 6 blocks ≈ 0.46M params. |
 | `iago.train` | Behaviour cloning: cross-entropy on Edax's move plus MSE on its eval, with symmetry augmentation. |
+| `iago.infer` | `iago params` (exact count), `iago bench` (ms per move on one CPU thread) and `iago export` (a `torch.export` `.pt2`, checked move for move; `net:<file>.pt2` plays with it). |
 | `iago.llm` | An LLM player through any OpenAI-compatible endpoint (Ollama, vLLM, OpenRouter, …). It counts retries, random fallbacks and tokens. |
 
 ## Run it
