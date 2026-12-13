@@ -1,0 +1,13 @@
+{
+  "positions": 1000,
+  "median_ms": 2.1105950000332996,
+  "p95_ms": 2.2163539999837667,
+  "mean_ms": 2.1104819250022047,
+  "game_30_moves_s": 0.06331445775006614,
+  "player": "random-init 96x6",
+  "params": 1006786,
+  "threads": 1,
+  "torch": "2.15.0+cu132",
+  "machine": "Linux x86_64 x86_64",
+  "seed": 0
+}

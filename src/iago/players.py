@@ -5,7 +5,7 @@ Build one from a spec string with :func:`make_player`:
 - ``random``
 - ``greedy`` (most discs flipped, ties at random)
 - ``edax:<level>``
-- ``net:<checkpoint.pt>``
+- ``net:<checkpoint.pt>``, or ``net:<file.pt2>`` exported with ``iago export``
 - ``llm:<model>`` (an OpenAI-compatible chat endpoint, see ``iago.llm``)
 """
 

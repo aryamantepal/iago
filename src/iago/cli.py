@@ -8,6 +8,8 @@ iago data-check 'data/edax/*.jsonl.gz'      (validate shards, print dataset stat
 iago data-dedup 'data/edax/*.jsonl.gz'      (one line per position, train and held-out files)
 iago pack 'data/edax/final/*.jsonl.gz'      (one compact .npz for training)
 iago train --data data/edax/final/packed.npz (needs the train extra)
+iago train --data 'data/edax/*.jsonl.gz'     (needs the train extra)
+iago params <ckpt> | iago bench net:<ckpt> | iago export <ckpt>   (inference, see iago.infer)
 """
 
 from __future__ import annotations
@@ -40,6 +42,10 @@ def main(argv: list[str] | None = None) -> None:
         from .pack import main as pk
 
         return pk(argv[1:])
+    if argv and argv[0] in ("params", "bench", "export"):
+        from . import infer
+
+        return getattr(infer, f"{argv[0]}_main")(argv[1:])
     if argv and argv[0] == "train":
         from .train import main as tr
 
@@ -64,6 +70,8 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("data-dedup")
     sub.add_parser("pack")
     sub.add_parser("train")
+    for name in ("params", "bench", "export"):
+        sub.add_parser(name)
     a = ap.parse_args(argv)
 
     if a.cmd == "perft":

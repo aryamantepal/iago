@@ -76,13 +76,20 @@ def load(path: str) -> OthelloNet:
 
 
 class NetPlayer:
-    def __init__(self, model: OthelloNet, name: str = "net"):
-        self.model = model.eval()
+    def __init__(self, model: nn.Module, name: str = "net"):
+        """``model``: an ``OthelloNet``, or the module of an exported program (``iago export``)."""
+        if isinstance(model, OthelloNet):
+            model.eval()
+        self.model = model
         self.name = name
         torch.set_num_threads(1)
 
     @staticmethod
     def load(path: str) -> NetPlayer:
+        if path.endswith(".pt2"):
+            from .infer import load_exported
+
+            return NetPlayer(load_exported(path), name=f"net:{path}")
         return NetPlayer(load(path), name=f"net:{path}")
 
     @torch.inference_mode()
