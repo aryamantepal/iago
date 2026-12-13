@@ -93,7 +93,7 @@ def test_train_reads_packed_file(tmp_path, capsys):
     out = tmp_path / "packed.npz"
     pack.main([str(tmp_path / "*.jsonl.gz"), "--out", str(out)])
     assert "sha256" in capsys.readouterr().out
-    args = ["--data", str(out), "--out", str(tmp_path / "net.pt"), "--epochs", "1"]
+    args = ["--data", str(out), "--out", str(tmp_path / "run"), "--epochs", "1"]
     train.main([*args, "--channels", "8", "--blocks", "1", "--batch", "64"])
     assert "200 train / 40 val positions" in capsys.readouterr().out
 
