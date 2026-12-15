@@ -4,7 +4,7 @@ A sub-1M-parameter Othello net that plays with **no search**: one forward pass p
 
 The target headline: *"N-parameter net, no search, beats Edax level K and every LLM we tried."* Edax level K is the claim that matters. LLMs are known to be weak at Othello, so beating them is the floor, not the result.
 
-Status: scaffold. The rules engine is tested against published perft counts. The Edax driver is verified against Edax 786421f with the v4.4 weights. Data generation and training haven't been run at scale. See [`HANDOFF.md`](HANDOFF.md) and [`docs/plan.md`](docs/plan.md).
+Status: scaffold. The rules engine is tested against published perft counts. The Edax driver is verified against Edax 786421f with the v4.4 weights. Data generation and training haven't been run at scale. See [`HANDOFF.md`](HANDOFF.md) and [`docs/plan.md`](docs/plan.md); GPU training follows [`docs/gpu.md`](docs/gpu.md).
 
 ## Why Othello
 

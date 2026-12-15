@@ -289,6 +289,7 @@ def main(argv: list[str] | None = None) -> None:
                     **m,
                     "steps_per_s": n_since / dt,
                     "positions_per_s": n_since * a.batch / dt,
+                    "gpu_max_mem_gb": torch.cuda.max_memory_allocated() / 1e9 if dev == "cuda" else None,
                 }
                 if m["val_top1"] > best:
                     best = m["val_top1"]
