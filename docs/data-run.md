@@ -78,7 +78,7 @@ du -sh data/edax/*/final
 
 ```bash
 .venv/bin/iago pack 'data/edax/l8/final/*.jsonl.gz' --out data/edax/l8/final/packed.npz
-.venv/bin/iago train --data data/edax/l8/final/packed.npz --out checkpoints/l8.pt
+.venv/bin/iago train --data data/edax/l8/final/packed.npz --out checkpoints/l8
 ```
 
 `iago pack` prints the position counts, the file size and its sha256; about 4M positions come to about 120 MB and pack in about a minute. Validation comes only from the held-out games (the rows packed from `heldout.jsonl.gz`), so the agreement number is honest. Copy `packed.npz` and its checksum to wherever training runs, and check the sum there.
