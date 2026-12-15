@@ -22,9 +22,10 @@ Status: scaffold. The rules engine is tested against published perft counts. The
 | `iago.edax` | Edax over the NBoard protocol, one thread per process, verified against the pinned build. |
 | `iago.datagen` | Edax self-play with random openings and ε-random moves, where every position is labelled with Edax's move and eval at a fixed level. |
 | `iago.dataset` | `data-check` validates shards and prints stats (phases, exact share, duplicates under the 8 symmetries, move classes); `data-dedup` merges them into train and held-out files, one line per position. |
+| `iago.pack` | `iago pack` turns shards into one `.npz` of bitboards and labels (about 30 bytes a position), so training never parses JSON. |
 | `iago.encode` | 3×8×8 input planes (mine, theirs, legal) and the 8 board symmetries. |
 | `iago.model` | A small ResNet with policy and value heads. The default is 64 channels × 6 blocks ≈ 0.46M params. |
-| `iago.train` | Behaviour cloning: cross-entropy on Edax's move plus MSE on its eval, with symmetry augmentation. |
+| `iago.train` | Behaviour cloning: cross-entropy on Edax's move plus MSE on its eval, with symmetry augmentation. Bitboards are expanded to planes per batch on the device. |
 | `iago.infer` | `iago params` (exact count), `iago bench` (ms per move on one CPU thread) and `iago export` (a `torch.export` `.pt2`, checked move for move; `net:<file>.pt2` plays with it). |
 | `iago.llm` | An LLM player through any OpenAI-compatible endpoint (Ollama, vLLM, OpenRouter, …). It counts retries, random fallbacks and tokens. |
 
@@ -40,7 +41,8 @@ scripts/install_edax.sh                  # then: python scripts/timing.py --edax
 .venv/bin/iago datagen --games 2000 --label-level 8 --exact-empties 18 --play-level 4
 .venv/bin/iago data-check 'data/edax/*.jsonl.gz'
 .venv/bin/iago data-dedup 'data/edax/*.jsonl.gz' --out data/edax/final
-.venv/bin/iago train --data data/edax/final/train.jsonl.gz --val-data data/edax/final/heldout.jsonl.gz --out checkpoints/net.pt
+.venv/bin/iago pack 'data/edax/final/*.jsonl.gz' --out data/edax/final/packed.npz
+.venv/bin/iago train --data data/edax/final/packed.npz --out checkpoints/net.pt
 .venv/bin/iago match net:checkpoints/net.pt edax:4 --openings 100 --log runs/net-vs-edax4.jsonl
 
 IAGO_LLM_BASE_URL=http://localhost:11434/v1 .venv/bin/iago match llm:qwen3:8b greedy --openings 10
