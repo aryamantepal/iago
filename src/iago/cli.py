@@ -6,7 +6,8 @@ iago match greedy random --openings 50
 iago datagen --games 1000 --label-level 8 --exact-empties 18   (needs Edax)
 iago data-check 'data/edax/*.jsonl.gz'      (validate shards, print dataset stats)
 iago data-dedup 'data/edax/*.jsonl.gz'      (one line per position, train and held-out files)
-iago train --data 'data/edax/*.jsonl.gz'     (needs the train extra)
+iago pack 'data/edax/final/*.jsonl.gz'      (one compact .npz for training)
+iago train --data data/edax/final/packed.npz (needs the train extra)
 """
 
 from __future__ import annotations
@@ -35,6 +36,10 @@ def main(argv: list[str] | None = None) -> None:
         from .dataset import dedup_main
 
         return dedup_main(argv[1:])
+    if argv and argv[0] == "pack":
+        from .pack import main as pk
+
+        return pk(argv[1:])
     if argv and argv[0] == "train":
         from .train import main as tr
 
@@ -57,6 +62,7 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("datagen")
     sub.add_parser("data-check")
     sub.add_parser("data-dedup")
+    sub.add_parser("pack")
     sub.add_parser("train")
     a = ap.parse_args(argv)
 
